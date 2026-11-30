@@ -8,6 +8,8 @@ import { checkSweepImage, isFrozenFrame, type SweepImage, type SweepPixels } fro
 export type { PanoramaBand, PanoramaPixels } from './panoramaBand.ts';
 const PITCH_WINDOW = 3;
 const FULL_TURN = 359;
+// A hand-held lens orbits the body, so near floors and furniture shift between views; short steps keep that shift small.
+const MAX_STEP = 4;
 
 // Measures a signed heading increment through the wrap between 359° and 0°.
 function deltaYaw(current: number, previous: number) {
@@ -66,7 +68,7 @@ export class PanoramaSweep {
     if (this.last === null) return true;
     const arc = deltaYaw(angles.yaw, this.last);
     if (!this.fov && Math.abs(arc) > this.maxGap()) return true;
-    const minStep = this.fov ? Math.min(10, this.fov * .23) : 9;
+    const minStep = this.fov ? Math.min(MAX_STEP, this.fov * .23) : 9;
     return arc >= Math.min(minStep, Math.max(1, FULL_TURN - this.traveled)) && arc <= this.maxGap();
   }
 

@@ -6,6 +6,14 @@ import (
 	"math"
 )
 
+const (
+	// maxBandYawDeg bounds the heading correction between passes; sensor drift between turns already reaches about 8°.
+	maxBandYawDeg = 15
+	// minPolarAlignmentScore accepts a ceiling or floor cap that a hand-held lens sees up close, with doubled edges,
+	// as long as its overlap still has a single clear match; unrelated pixels stay far below it.
+	minPolarAlignmentScore = 0.25
+)
+
 // alignBands keeps the horizon pass fixed and corrects heading drift and exposure one adjacent strip at a time.
 func alignBands(ctx context.Context, bands []placedBand) (float64, error) {
 	anchor := 0
@@ -33,14 +41,14 @@ func alignBands(ctx context.Context, bands []placedBand) (float64, error) {
 // registerBand corrects modest yaw and pitch errors using luminance sampled throughout the shared latitude region.
 func registerBand(anchor placedBand, band *placedBand) (float64, error) {
 	height := min(anchor.bottom, band.bottom) - max(anchor.top, band.top)
-	limit := image.Pt(band.Width*8/360, min(band.Width*2/360, (height-1)/2))
+	limit := image.Pt(band.Width*maxBandYawDeg/360, min(band.Width*2/360, (height-1)/2))
 	step := max(1, band.Width/720)
 	bounds := image.Rectangle{Min: limit.Mul(-1), Max: limit.Add(image.Pt(1, 1))}
 	best := bandMatch{overlap: measureBandOverlap(anchor, *band, image.Point{})}
 	best = searchBandOffsets(anchor, *band, best, bounds, step)
 	fine := image.Rect(1-step, 1-step, step, step).Add(best.shift).Intersect(bounds)
 	best = searchBandOffsets(anchor, *band, best, fine, 1)
-	if best.ncc < minAlignmentScore {
+	if best.ncc < minBandScore(*band) {
 		return 0, ErrUnreliableAlignment
 	}
 	band.shift, band.lift = anchor.shift+best.shift.X, anchor.lift+best.shift.Y
@@ -48,6 +56,14 @@ func registerBand(anchor placedBand, band *placedBand) (float64, error) {
 		band.gain = clamp(anchor.gain*best.meanA/best.meanB, 0.80, 1.25)
 	}
 	return best.ncc, nil
+}
+
+// minBandScore relaxes the match required of the strip holding a pole, which is photographed closest and blurs most.
+func minBandScore(band placedBand) float64 {
+	if band.MinPitch <= -90 || band.MaxPitch >= 90 {
+		return minPolarAlignmentScore
+	}
+	return minAlignmentScore
 }
 
 type bandMatch struct {
